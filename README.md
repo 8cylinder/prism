@@ -85,7 +85,7 @@ Accepted input formats:
 ```
 
 Prism opens the file view when it starts. Key bindings are shown in the
-footer; `q` quits, `f` cycles the file list, `m` toggles rendered view, `w`
+footer; `q` quits, `f` cycles the file list, `r` toggles rendered view, `w`
 toggles word wrap, `/` searches, and `e` opens the highlighted file in
 `$EDITOR`.
 
@@ -108,7 +108,7 @@ action = "toggle_files"
 description = "Toggle Files"
 
 [[shortcuts]]
-key = "m"
+key = "r"
 action = "toggle_view_mode"
 description = "Render"
 ```

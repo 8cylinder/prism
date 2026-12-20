@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from textual.widgets import Input, ListView
+from textual.widgets._footer import FooterKey
 
 from prism.config import AppConfig, Shortcut
 from prism.prism import (
@@ -98,12 +99,12 @@ class TestPrismApp:
             assert app.view_mode == "source"
 
             # Toggle to markdown
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause()
             assert app.view_mode == "markdown"
 
             # Toggle back to source
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause()
             assert app.view_mode == "source"
 
@@ -207,8 +208,89 @@ class TestPrismApp:
             assert app.title == "Binary file"
 
 
+def footer_descriptions(app: Prism) -> list[str]:
+    """Return the descriptions shown in the footer, left to right."""
+    return [key.description for key in app.query(FooterKey)]
+
+
 class TestSearch:
     """Test the find / find next functionality in the text view."""
+
+    @pytest.mark.asyncio
+    async def test_footer_shows_find_commands_in_find_mode(
+        self, sample_files: list[FileData]
+    ) -> None:
+        """Opening Find replaces the footer with search-specific commands."""
+        app = Prism(sample_files)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert "Find" in footer_descriptions(app)
+            assert "Accept Search" not in footer_descriptions(app)
+
+            await pilot.press("slash")
+            await pilot.pause()
+
+            assert footer_descriptions(app) == [
+                "Accept Search",
+                "Find Next",
+                "Find Previous",
+                "Clear Search",
+            ]
+
+    @pytest.mark.asyncio
+    async def test_footer_restores_normal_commands_after_find_mode(
+        self, sample_files: list[FileData]
+    ) -> None:
+        """Accepting or clearing a search restores the normal footer."""
+        app = Prism(sample_files)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("slash")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+
+            assert "Find" in footer_descriptions(app)
+            assert "Accept Search" not in footer_descriptions(app)
+
+            await pilot.press("slash")
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+
+            assert "Find" in footer_descriptions(app)
+            assert "Accept Search" not in footer_descriptions(app)
+
+    @pytest.mark.asyncio
+    async def test_find_mode_uses_configured_search_shortcuts(
+        self, sample_files: list[FileData]
+    ) -> None:
+        """Configured search keys and labels are preserved in find mode."""
+        config = AppConfig(
+            shortcuts=(
+                Shortcut("slash", "search", "Find"),
+                Shortcut("ctrl+f", "search_next", "Next Hit"),
+                Shortcut("ctrl+b", "search_prev", "Previous Hit"),
+                Shortcut("escape", "clear_search", "Dismiss"),
+            )
+        )
+        app = Prism(sample_files, config=config)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("slash")
+            await pilot.pause()
+
+            assert footer_descriptions(app) == [
+                "Accept Search",
+                "Next Hit",
+                "Previous Hit",
+                "Dismiss",
+            ]
+            bindings = app.screen.active_bindings
+            assert bindings["ctrl+f"].binding.action == "search_next"
+            assert bindings["ctrl+f"].binding.show is True
+            assert bindings["ctrl+b"].binding.action == "search_prev"
+            assert bindings["escape"].binding.action == "clear_search"
 
     @pytest.mark.asyncio
     async def test_search_shows_input_and_focuses(
@@ -474,7 +556,7 @@ class TestKeybindings:
             for binding in bindings
             if binding.action == "toggle_view_mode"
         )
-        assert render.key == "m"
+        assert render.key == "r"
 
     def test_custom_shortcuts(self) -> None:
         """Test converting configured shortcuts."""
@@ -512,6 +594,6 @@ class TestKeybindings:
         app = Prism(sample_files)
         async with app.run_test() as pilot:
             await pilot.pause()
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause()
             assert app.view_mode == "markdown"

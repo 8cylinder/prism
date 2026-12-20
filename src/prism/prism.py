@@ -33,7 +33,7 @@ DEFAULT_BINDINGS = [
     Binding("right,i", "next_file", "Next File", show=True, key_display="→|i"),
     Binding("left,u", "prev_file", "Previous File", key_display="←|u"),
     Binding("w", "toggle_wrap", "Wrap"),
-    Binding("m", "toggle_view_mode", "Render"),
+    Binding("r", "toggle_view_mode", "Render"),
     Binding("slash", "search", "Find"),
     Binding("ctrl+n", "search_next", "Find Next", show=False, priority=True),
     Binding(
@@ -62,6 +62,27 @@ def bindings_from_shortcuts(
             priority=shortcut.priority,
         )
         for shortcut in shortcuts
+    ]
+
+
+SEARCH_ACTIONS = {"search_next", "search_prev", "clear_search"}
+
+
+def find_mode_bindings(bindings: list[Binding]) -> list[Binding]:
+    """Return the bindings active while the Find input is open."""
+    search_bindings = [
+        dataclasses.replace(binding, show=True, priority=True)
+        for binding in bindings
+        if binding.action in SEARCH_ACTIONS
+    ]
+    return [
+        Binding(
+            "enter",
+            "accept_search",
+            "Accept Search",
+            priority=True,
+        ),
+        *search_bindings,
     ]
 
 
@@ -167,11 +188,12 @@ class Prism(App[None]):
         ] = []  # (line, start, end)
         self._current_match_index = -1
         self._error_title: str | None = None
+        shortcuts = config.shortcuts if config is not None else None
+        self._normal_bindings = bindings_from_shortcuts(shortcuts)
+        self._find_mode_bindings = find_mode_bindings(self._normal_bindings)
+        self._search_mode = False
         super().__init__()
-        if config is not None and config.shortcuts is not None:
-            self._bindings = BindingsMap(
-                bindings_from_shortcuts(config.shortcuts)
-            )
+        self._bindings = BindingsMap(self._normal_bindings)
 
     def watch_file_list_state(self, new_state: FileListState) -> None:
         """Called when file_list_state is modified."""
@@ -352,6 +374,7 @@ class Prism(App[None]):
                     )
 
                     # Scroll to the current search match if there is one
+                    deferred_scroll = False
                     if (
                         0
                         <= self._current_match_index
@@ -368,10 +391,11 @@ class Prism(App[None]):
                         else:
                             # Rendered output has no source-line mapping, so
                             # scroll once the widget has rendered the highlight.
+                            # Avoid an intermediate scroll to the top first.
                             self.call_after_refresh(
                                 self._scroll_to_rendered_match, _code_view
                             )
-                            scroll_y = 0
+                            deferred_scroll = True
 
                     # Calculate column position for editor if we have a match
                     if data.match_string and data.line_num > 0:
@@ -386,7 +410,9 @@ class Prism(App[None]):
                                     data.column = match.span()[0] + 1
 
                     # Scroll to the appropriate position
-                    if data.line_num > 0 or self._search_matches:
+                    if not deferred_scroll and (
+                        data.line_num > 0 or self._search_matches
+                    ):
                         code_view_container.scroll_to(
                             y=max(0, scroll_y), animate=False
                         )
@@ -478,11 +504,28 @@ class Prism(App[None]):
         if event.input.id == "search-input":
             self._update_search(event.value)
 
+    def _set_search_mode(self, active: bool) -> None:
+        """Switch between normal and Find-mode bindings."""
+        if self._search_mode == active:
+            return
+        self._search_mode = active
+        bindings = self._find_mode_bindings if active else self._normal_bindings
+        self._bindings = BindingsMap(bindings)
+        self.refresh_bindings()
+
+    def _accept_search(self) -> None:
+        """Keep search highlights and return focus to the file list."""
+        self.remove_class("-searching")
+        self._set_search_mode(False)
+        self.query_one(ListView).focus()
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "search-input":
-            # Accept the search: keep the highlights but return focus to the list
-            self.remove_class("-searching")
-            self.query_one(ListView).focus()
+            self._accept_search()
+
+    def action_accept_search(self) -> None:
+        """Accept the search from the Find input."""
+        self._accept_search()
 
     def _update_search(self, query: str) -> None:
         """Update the active search query and refresh highlights."""
@@ -504,6 +547,7 @@ class Prism(App[None]):
         """Open the search input, defaulting to the last used search string."""
         search_input = self.query_one("#search-input", Input)
         self.add_class("-searching")
+        self._set_search_mode(True)
         if self._last_search:
             search_input.value = self._last_search
         search_input.cursor_position = len(search_input.value)
@@ -537,9 +581,12 @@ class Prism(App[None]):
 
     def action_clear_search(self) -> None:
         """Clear the active search and its highlights."""
-        if not self.has_class("-searching") and not self._search_query:
+        was_searching = self.has_class("-searching")
+        if not was_searching and not self._search_query:
             return
         self.remove_class("-searching")
+        if was_searching:
+            self._set_search_mode(False)
         search_input = self.query_one("#search-input", Input)
         search_input.value = ""
         self._search_query = ""

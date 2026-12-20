@@ -90,7 +90,7 @@ script. Bash 4.4 or newer is required. The output path goes to stdout; the
 - `Prism` composes the header, list, search input, code view, and footer.
 - Key bindings: `f` cycles the file list, `e` edits, `n/j` and `p/k` move
   between results, `right/i` and `left/u` move between files, `w` toggles word
-  wrap, `m` toggles rendered view, `/` searches, `q` quits.
+  wrap, `r` toggles rendered view, `/` searches, `q` quits.
 
 `src/prism/renderers.py` holds the renderer registry. Specific renderers run
 first; `SourceCodeRenderer` is the fallback. Markdown, HTML, JSON, CSV, TSV,

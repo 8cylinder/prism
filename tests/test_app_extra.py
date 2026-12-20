@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from textual.containers import VerticalScroll
 from textual.css.query import NoMatches
 from textual.widgets import ListView
 
@@ -166,7 +167,7 @@ class TestSearchBranches:
         app = Prism(files)
         async with app.run_test() as pilot:
             await pilot.pause()
-            await pilot.press("m")
+            await pilot.press("r")
             await pilot.pause()
             await pilot.press("slash")
             for char in "Test":
@@ -190,6 +191,47 @@ class TestSearchBranches:
 
 
 class TestScroll:
+    @pytest.mark.asyncio
+    async def test_rendered_search_does_not_scroll_to_top(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        md_file = tmp_path / "long.md"
+        paragraphs = [
+            f"Paragraph {i}" + (" needle" if i in (20, 50) else "")
+            for i in range(60)
+        ]
+        md_file.write_text("\n\n".join(paragraphs))
+        app = Prism([FileData(md_file, 0, "")])
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("r")
+            await pilot.pause()
+            container = app.query_one("#code-view", VerticalScroll)
+            calls: list[float | None] = []
+
+            def record_scroll(*args: object, **kwargs: object) -> None:
+                y = kwargs.get("y")
+                calls.append(float(y) if isinstance(y, (int, float)) else None)
+
+            monkeypatch.setattr(container, "scroll_to", record_scroll)
+
+            app._update_search("needle")
+            await pilot.pause()
+
+            assert calls
+            assert 0 not in calls
+            first_y = calls[-1]
+            assert first_y is not None and first_y > 0
+
+            calls.clear()
+            await pilot.press("ctrl+n")
+            await pilot.pause()
+
+            assert calls
+            assert 0 not in calls
+            next_y = calls[-1]
+            assert next_y is not None and next_y > 0
+
     def test_no_highlighter(self) -> None:
         app = Prism([])
         app._scroll_to_rendered_match(SimpleNamespace())  # ty: ignore[invalid-argument-type]
