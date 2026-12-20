@@ -13,10 +13,7 @@ import click
 import pytest
 
 from prism.completions import (
-    _bash_version,
-    _help_option_names,
-    _value_spec,
-    completion_dir,
+    completion_path,
     generate_bash,
     install_bash_completion,
 )
@@ -81,7 +78,9 @@ def run_completion(
         f"COMP_WORDS=( {quoted} )\n"
         f"COMP_CWORD={cword}\n"
         "COMPREPLY=()\n"
-        "_demo_complete\n"
+        "cur=${COMP_WORDS[COMP_CWORD]}\n"
+        "prev=${COMP_WORDS[COMP_CWORD-1]}\n"
+        '_demo_complete demo "$cur" "$prev"\n'
         'printf "%s\\n" "${COMPREPLY[@]}"\n'
     )
     result = subprocess.run(
@@ -113,9 +112,8 @@ class TestGenerate:
     def test_header_and_registration(self, script: Path) -> None:
         content = script.read_text()
         assert "# bash completion for demo 1.0.0" in content
-        assert "do not edit" not in content
-        assert "generated and will be overwritten" in content
-        assert "complete -o nosort" in content
+        assert "do not edit. This file is overwritten" in content
+        assert "complete -o nosort -o bashdefault -o default" in content
         assert "_demo_complete" in content
 
     def test_hidden_items_are_not_suggested(self, script: Path) -> None:
@@ -173,40 +171,6 @@ class TestGenerate:
         run_completion(script, ["demo", "run", "-v", ""], 3)
         run_completion(script, ["demo", "run", "--many", "x", ""], 4)
 
-
-class TestValueSpecs:
-    def test_choice(self) -> None:
-        spec = _value_spec(click.Choice(["a", "b"]))
-        assert spec.kind == "choices"
-        assert spec.choices == ("a", "b")
-
-    def test_empty_choice(self) -> None:
-        spec = _value_spec(click.Choice([]))
-        assert spec.kind == "choices"
-        assert spec.choices == ()
-
-    def test_file_and_directory_paths(self) -> None:
-        assert _value_spec(click.Path()).kind == "files"
-        assert _value_spec(click.Path(file_okay=False)).kind == "dirs"
-
-    def test_click_file(self) -> None:
-        assert _value_spec(click.File()).kind == "files"
-
-    def test_datetime_has_no_suggestions(self) -> None:
-        assert _value_spec(click.DateTime()).kind == "none"
-
-    def test_tuple_uses_position_specific_types(self) -> None:
-        spec = _value_spec(click.Tuple([click.Choice(["x"]), click.Path()]))
-        assert spec.kind == "tuple"
-        assert [part.kind for part in spec.parts] == ["choices", "files"]
-        spec = _value_spec(click.Tuple([click.DateTime(), click.Path()]))
-        assert spec.kind == "tuple"
-        assert [part.kind for part in spec.parts] == ["none", "files"]
-        spec = _value_spec(
-            click.Tuple([click.DateTime(), click.IntRange(1, 2)])
-        )
-        assert spec.kind == "none"
-
     def test_tuple_values_are_completed_by_position(self, script: Path) -> None:
         assert run_completion(script, ["demo", "run", "--pick", ""], 3) == [
             "one"
@@ -220,13 +184,6 @@ class TestValueSpecs:
             "--pick=one"
         ]
 
-    def test_default_help_names(self) -> None:
-        @click.command()
-        def plain() -> None:
-            pass
-
-        assert _help_option_names(plain) == ("-h", "--help")
-
 
 class TestCompletionDirectory:
     def test_user_dir_precedence(
@@ -236,16 +193,16 @@ class TestCompletionDirectory:
             "BASH_COMPLETION_USER_DIR",
             os.pathsep.join(["", str(tmp_path / "one"), str(tmp_path / "two")]),
         )
-        expected = tmp_path / "one" / "bash-completion" / "completions"
-        assert completion_dir() == expected
+        expected = tmp_path / "one" / "completions" / "prism.bash"
+        assert completion_path("prism") == expected.absolute()
 
     def test_xdg_data_home(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         monkeypatch.delenv("BASH_COMPLETION_USER_DIR", raising=False)
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-        assert completion_dir() == (
-            tmp_path / "data" / "bash-completion" / "completions"
+        assert completion_path("prism") == (
+            tmp_path / "data" / "bash-completion" / "completions" / "prism.bash"
         )
 
     def test_home_fallback(
@@ -254,8 +211,13 @@ class TestCompletionDirectory:
         monkeypatch.delenv("BASH_COMPLETION_USER_DIR", raising=False)
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
         monkeypatch.setenv("HOME", str(tmp_path))
-        assert completion_dir() == (
-            tmp_path / ".local" / "share" / "bash-completion" / "completions"
+        assert completion_path("prism") == (
+            tmp_path
+            / ".local"
+            / "share"
+            / "bash-completion"
+            / "completions"
+            / "prism.bash"
         )
 
 
@@ -266,31 +228,30 @@ class TestInstall:
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
+        monkeypatch.setenv("BASH_COMPLETION_USER_DIR", str(tmp_path))
         monkeypatch.setattr(
-            "prism.completions.completion_dir", lambda: tmp_path
+            "prism.completions.shutil.which", lambda _: "/bin/bash"
         )
-        path = install_bash_completion(
-            demo, "demo", "1.0.0", version_checker=lambda _: (5, 2)
-        )
-        assert path == tmp_path / "demo.bash"
+        path = install_bash_completion(demo, "demo", "1.0.0")
+        assert path == tmp_path / "completions" / "demo.bash"
         assert path.is_file()
         assert stat.S_IMODE(path.stat().st_mode) == 0o644
         captured = capsys.readouterr()
         assert captured.out.strip() == str(path)
         assert "source" in captured.err
 
-    def test_overwrites_existing(
+    def test_overwrites_existing_and_removes_legacy(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        monkeypatch.setattr(
-            "prism.completions.completion_dir", lambda: tmp_path
-        )
-        target = tmp_path / "demo.bash"
+        monkeypatch.setenv("BASH_COMPLETION_USER_DIR", str(tmp_path))
+        target = tmp_path / "completions" / "demo.bash"
+        legacy = target.with_name("demo")
+        target.parent.mkdir(parents=True)
         target.write_text("old")
-        install_bash_completion(
-            demo, "demo", "1.0.0", version_checker=lambda _: (5, 2)
-        )
+        legacy.write_text("legacy")
+        install_bash_completion(demo, "demo", "1.0.0")
         assert "old" not in target.read_text()
+        assert not legacy.exists()
 
     def test_missing_bash_warns(
         self,
@@ -298,100 +259,7 @@ class TestInstall:
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        monkeypatch.setattr(
-            "prism.completions.completion_dir", lambda: tmp_path
-        )
+        monkeypatch.setenv("BASH_COMPLETION_USER_DIR", str(tmp_path))
         monkeypatch.setattr("prism.completions.shutil.which", lambda _: None)
         install_bash_completion(demo, "demo", "1.0.0")
         assert "bash was not found" in capsys.readouterr().err
-
-    def test_old_bash_warns(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        monkeypatch.setattr(
-            "prism.completions.completion_dir", lambda: tmp_path
-        )
-        monkeypatch.setattr(
-            "prism.completions.shutil.which", lambda _: "/bin/bash"
-        )
-        install_bash_completion(
-            demo, "demo", "1.0.0", version_checker=lambda _: (3, 2)
-        )
-        assert "too old" in capsys.readouterr().err
-
-    def test_unknown_bash_version_warns(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        monkeypatch.setattr(
-            "prism.completions.completion_dir", lambda: tmp_path
-        )
-        monkeypatch.setattr(
-            "prism.completions.shutil.which", lambda _: "/bin/bash"
-        )
-        install_bash_completion(
-            demo, "demo", "1.0.0", version_checker=lambda _: None
-        )
-        assert "could not determine" in capsys.readouterr().err
-
-
-class TestBashVersion:
-    def test_real_bash(self) -> None:
-        bash = shutil.which("bash")
-        assert bash is not None
-        version = _bash_version(bash)
-        assert version is not None
-        assert version >= (4, 4)
-
-    def test_missing_bash(self) -> None:
-        assert _bash_version("/does/not/exist") is None
-
-
-class TestCallback:
-    def test_resilient_parsing_returns(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from prism.completions import completions_callback
-
-        class Context:
-            resilient_parsing = True
-
-        completions_callback(Context(), None, True)  # ty: ignore[invalid-argument-type]
-
-    def test_version_fallback(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        import importlib.metadata
-
-        from prism.completions import completions_callback
-
-        def missing(name: str) -> str:
-            raise importlib.metadata.PackageNotFoundError(name)
-
-        monkeypatch.setattr(
-            "prism.completions.importlib.metadata.version", missing
-        )
-        monkeypatch.setattr(
-            "prism.completions.completion_dir", lambda: tmp_path
-        )
-
-        class Context:
-            resilient_parsing = False
-            info_name = "demo"
-            command = demo
-
-            def exit(self) -> None:
-                self.exited = True
-
-        context = Context()
-        completions_callback(context, None, True)  # ty: ignore[invalid-argument-type]
-        assert context.exited
-        assert "demo unknown" in (tmp_path / "demo.bash").read_text()

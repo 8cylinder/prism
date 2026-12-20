@@ -13,7 +13,7 @@ import click
 from rich.console import Console
 from rich.markup import escape
 
-from .completions import completions_callback
+from .completions import install_bash_completion
 from .config import ConfigError, config_callback, load_config
 from .prism import FileData, Prism
 
@@ -171,6 +171,28 @@ def _read_input(search_results: tuple[str, ...], error_console: Console) -> str:
 def _warn(config_warnings: tuple[str, ...], console: Console) -> None:
     for warning in config_warnings:
         console.print(f"{WARNING_PREFIX} {escape(warning)}")
+
+
+def completions_callback(
+    ctx: click.Context, _param: click.Parameter, value: bool
+) -> None:
+    """Write static bash completions and exit.
+
+    Raises:
+        click.ClickException: If the completion script cannot be written.
+
+    """
+    if not value or ctx.resilient_parsing:
+        return
+    try:
+        install_bash_completion(
+            ctx.command,
+            ctx.info_name or "prism",
+            __version__,
+        )
+    except OSError as exc:
+        raise click.ClickException(str(exc)) from exc
+    ctx.exit()
 
 
 @click.command(cls=AppCommand)

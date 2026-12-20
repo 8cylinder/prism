@@ -139,9 +139,13 @@ To use it in this shell:
 The path is written to stdout; the `source` instruction goes to stderr, so
 command substitution receives only the path.
 
-The script is static. Re-run `prism --completions` after changing commands or
-options. Bash 4.4 or newer is required, and bash-completion 2.18 or newer is
-needed for automatic loading. Run `make install-completions` to install it.
+The script is static and is written as `prism.bash` to the first non-empty
+`BASH_COMPLETION_USER_DIR` entry's `completions` directory, otherwise under
+`$XDG_DATA_HOME/bash-completion/completions`, otherwise
+`~/.local/share/bash-completion/completions`. Stale unsuffixed files are removed.
+Run `make install-completions` (also run by `make install`) after changing
+commands or options. Bash 4.4 or newer is required, and bash-completion 2.18 or
+newer is needed for automatic loading.
 
 On macOS, `/bin/bash` is version 3.2 and the default login shell is zsh.
 Install a newer bash, for example with `brew install bash`; zsh is not

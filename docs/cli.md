@@ -30,8 +30,8 @@ shown as source.
 
 `$XDG_DATA_HOME/bash-completion/completions/prism.bash`
 : Completion script written by `prism --completions`. When
-  `BASH_COMPLETION_USER_DIR` is set, its first non-empty entry is used
-  instead of `$XDG_DATA_HOME`.
+  `BASH_COMPLETION_USER_DIR` is set, its first non-empty entry's `completions`
+  subdirectory is used instead of `$XDG_DATA_HOME`.
 
 ## ENVIRONMENT
 
@@ -42,7 +42,8 @@ shown as source.
 : Control colored command-line output when `--color=auto` is used.
 
 `BASH_COMPLETION_USER_DIR`
-: First search location for `prism --completions`.
+: First search location for `prism --completions`; scripts are written in its
+  first non-empty entry's `completions` subdirectory.
 
 `XDG_DATA_HOME`
 : Used for completions when `BASH_COMPLETION_USER_DIR` is unset.

@@ -337,7 +337,7 @@ class TestCompletionsOption:
             env={"BASH_COMPLETION_USER_DIR": str(destination)},
         )
         assert result.exit_code == 0
-        path = destination / "bash-completion" / "completions" / "prism.bash"
+        path = destination / "completions" / "prism.bash"
         assert result.stdout.strip() == str(path)
         assert path.is_file()
         assert "source " + str(path) in result.stderr
